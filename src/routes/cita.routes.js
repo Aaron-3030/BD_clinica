@@ -11,6 +11,7 @@ const { validarParamId } = require('../middlewares/validators');
 const router = Router();
 
 router.get('/', wrapAsync(citaController.listarCitas));
+router.get('/:id', validarParamId('id', 'ID de cita'), wrapAsync(citaController.obtenerCitaPorId));
 router.post('/', wrapAsync(citaController.crearCita));
 router.put('/:id', validarParamId('id', 'ID de cita'), wrapAsync(citaController.actualizarCita));
 router.delete('/:id', validarParamId('id', 'ID de cita'), wrapAsync(citaController.eliminarCita));

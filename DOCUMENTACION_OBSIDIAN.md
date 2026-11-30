@@ -335,3 +335,34 @@ Asimismo, se creó la carpeta `docs/capturas/` con el archivo guía `INSTRUCCION
 > - **Completitud Horizontal:** Explicar cómo `v_cita` (`UNION ALL`) garantiza que no se pierde ninguna cita entre sedes.
 > - **Reconstrucción Vertical:** Explicar cómo `v_paciente` (`JOIN`) reensambla los datos demográficos y confidenciales mediante `id_paciente`.
 > - **Disyunción:** Resaltar las restricciones `CHECK (id_sede = X)` en cada tabla de citas que impiden físicamente registros cruzados.
+
+---
+
+### 📦 Parte 8: Refactorización UX/UI y Sistema de Skills Frontend (Completado)
+*Fecha de implementación: 2026-11-27*
+
+Se integraron y aplicaron tres skills de experiencia de usuario (UX) en `.agent/skills/` y `.agents/skills/` para optimizar las vistas del frontend sin perder rigor técnico ni atractivo visual:
+
+1. **Skill `ux-writing-lenguaje-humano`**:
+   - Sustitución de nombres de columnas técnicas (`id_paciente`, `id_sede`, `id_medico`, `motivo`) por expresiones cotidianas en español ("Código de paciente", "¿Dónde te atenderás?", "Médico especialista", "Motivo de consulta").
+   - Sustitución de terminología de base de datos (`v_cita (UNION ALL)`, `v_paciente (JOIN)`, `paciente_publico`, `paciente_sensible`) por conceptos clínicos humanos ("Citas consolidadas", "Ficha unificada", "Identificación básica", "Contacto y salud").
+   - Mensajes empáticos y orientados a la solución ante errores de validación o conflictos de unicidad (DNI repetido).
+
+2. **Skill `divulgacion-progresiva` (Progressive Disclosure)**:
+   - Presentación de 3 a 4 datos esenciales por fila en tablas principales, complementados con avatares visuales con iniciales para rápida identificación.
+   - Implementación de **formularios guiados paso a paso (*steppers*)** de 2 pasos en modales:
+     - **Paciente:** Paso 1 (Datos de Identificación) ➔ Paso 2 (Contacto y Antecedentes de Salud).
+     - **Cita Médica:** Paso 1 (Sede y Especialista) ➔ Paso 2 (Horario y Motivo de Consulta).
+   - Validación progresiva: el usuario solo avanza al siguiente paso si los campos obligatorios del paso actual son válidos (`reportValidity()`).
+
+3. **Skill `paleta-neutra-semantica`**:
+   - Paleta clínica luminosa, serena y profesional: fondos blancos (`#ffffff`) y neutros suaves (`#f8fafc`, `#f1f5f9`), acento primario en azul clínico (`#0284c7`).
+   - Cumplimiento riguroso de accesibilidad **WCAG AA** con ratios de contraste superiores a 7.2:1 para `--text-faint` sobre fondos claros.
+   - Colores intensos reservados exclusivamente para insignias semánticas de estado (*badges*): verde esmeralda para atendida, ámbar para programada, rojo suave para cancelada.
+
+4. **Verificación de Seguridad Estática y Suite de Pruebas**:
+   - Cumplimiento de las directrices de seguridad estática: 0 manejadores de eventos en línea (`onclick=`), 0 scripts no autorizados, todas las cabeceras `<th>` con `scope="col"` y uso de `innerHTML` estrictamente restringido a `UI.render`.
+   - **271 pruebas automatizadas superadas al 100%** en la suite principal (`node tests/ejecutar.js unit api frontend`).
+
+> [!success] Experiencia de Usuario Optimizada
+> La interfaz clínica ahora combina la robustez de la arquitectura distribuida en Neon Cloud con una experiencia de uso amigable, accesible y profesional.

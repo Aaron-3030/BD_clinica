@@ -10,9 +10,10 @@ const path = require('path');
 const express = require('express');
 
 // Importaciones de infraestructura y middlewares
-const { testConnection, closePool } = require('./config/database');
+const { query, testConnection, closePool } = require('./config/database');
 const securityHeaders = require('./middlewares/security-headers');
 const { errorHandler, notFoundHandler } = require('./middlewares/error-handler');
+const { asegurarSedes, precargarSedes } = require('./middlewares/sedes-cache');
 
 // Enrutador central de la API
 const apiRoutes = require('./routes');
@@ -31,11 +32,39 @@ app.use(express.urlencoded({ extended: true, limit: '1mb' }));
 app.use(express.static(path.join(__dirname, '..', 'public')));
 
 // ── Endpoint de Monitoreo / Health Check ──
-app.get('/health', (req, res) => {
-  res.status(200).json({ status: 'OK', timestamp: new Date().toISOString(), servicio: 'BD-CLINICA API' });
+// Comprueba que el servidor responde Y que la base de datos en la nube contesta
+// (SELECT 1 con un máximo de 3 segundos). Si Neon no responde devuelve 503.
+function conTiempoMaximo(promesa, ms) {
+  let temporizador;
+  const limite = new Promise((_, reject) => {
+    temporizador = setTimeout(() => reject(new Error('tiempo agotado')), ms);
+  });
+  return Promise.race([promesa, limite]).finally(() => clearTimeout(temporizador));
+}
+
+app.get('/health', async (req, res) => {
+  const inicio = Date.now();
+  let baseDeDatos = 'conectada';
+  try {
+    await conTiempoMaximo(query('SELECT 1'), 3000);
+  } catch (error) {
+    baseDeDatos = 'sin conexión';
+  }
+
+  res.set('Cache-Control', 'no-store');
+  res.status(baseDeDatos === 'conectada' ? 200 : 503).json({
+    status: baseDeDatos === 'conectada' ? 'OK' : 'DEGRADADO',
+    base_de_datos: baseDeDatos,
+    latencia_bd_ms: Date.now() - inicio,
+    timestamp: new Date().toISOString(),
+    servicio: 'BD-CLINICA API'
+  });
 });
 
 // ── 4. Registro de Rutas de la API REST ──
+// Antes de las rutas de escritura (POST/PUT/PATCH) se asegura que el catálogo de
+// sedes esté cargado desde la BD; los validadores lo consultan para validar la sede.
+app.use('/api', asegurarSedes);
 app.use('/api', apiRoutes);
 
 // ── 5. Manejo de rutas API no encontradas (404) ──
@@ -52,6 +81,7 @@ let server;
 async function iniciarServidor() {
   console.log('⏳ Conectando con la base de datos en Neon Cloud...');
   const dbOk = await testConnection();
+  if (dbOk) await precargarSedes();
 
   server = app.listen(PORT, () => {
     console.log(`======================================================`);

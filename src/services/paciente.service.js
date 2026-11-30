@@ -7,6 +7,7 @@
 
 const { tx } = require('../config/database');
 const pacienteRepo = require('../repositories/paciente.repository');
+const citaRepo = require('../repositories/cita.repository');
 const sedeRepo = require('../repositories/sede.repository');
 const { httpError } = require('../middlewares/validators');
 
@@ -23,10 +24,17 @@ async function listarPacientes(soloPublico = false) {
 }
 
 /**
- * Obtiene un paciente específico reconstruido por su ID.
+ * Obtiene un paciente específico por su ID.
+ * @param {number}  idPaciente
+ * @param {object}  [opciones]
+ * @param {boolean} [opciones.soloPublico=false] Lee únicamente el fragmento público
+ *                                               (sin DNI, contacto ni datos de salud).
  */
-async function obtenerPacientePorId(idPaciente) {
-  const paciente = await pacienteRepo.obtenerPorId(idPaciente);
+async function obtenerPacientePorId(idPaciente, { soloPublico = false } = {}) {
+  const paciente = soloPublico
+    ? await pacienteRepo.obtenerPublicoPorId(idPaciente)
+    : await pacienteRepo.obtenerPorId(idPaciente);
+
   if (!paciente) {
     throw httpError(404, `No se encontró ningún paciente con el ID ${idPaciente}.`);
   }
@@ -79,17 +87,26 @@ async function registrarPaciente(payload) {
 /**
  * TRANSACCIÓN ATÓMICA DE ACTUALIZACIÓN VERTICAL:
  * Modifica ambos fragmentos de forma coordinada.
+ *
+ * La existencia del paciente se comprueba DENTRO de la transacción y la fila
+ * queda bloqueada (FOR UPDATE) hasta el final: ninguna otra petición puede
+ * borrarla o modificarla mientras se actualizan los dos fragmentos.
+ *
+ * Semántica de los campos del payload: undefined = no tocar, null = borrar
+ * el valor (solo campos opcionales), otro valor = modificar.
  */
 async function actualizarPaciente(idPaciente, payload) {
-  // Verificar existencia previa
-  await obtenerPacientePorId(idPaciente);
-
-  if (payload.id_sede_registro) {
+  if (payload.id_sede_registro !== undefined) {
     const sede = await sedeRepo.obtenerPorId(payload.id_sede_registro);
     if (!sede) throw httpError(400, 'Sede de registro inválida.');
   }
 
   await tx(async (client) => {
+    const existe = await pacienteRepo.existe(client, idPaciente, { bloquear: true });
+    if (!existe) {
+      throw httpError(404, `No se encontró ningún paciente con el ID ${idPaciente}.`);
+    }
+
     await pacienteRepo.actualizarPublico(client, idPaciente, {
       nombres: payload.nombres,
       apellidos: payload.apellidos,
@@ -115,8 +132,32 @@ async function actualizarPaciente(idPaciente, payload) {
  * Eliminación de paciente.
  * Gracias a la integridad referencial configurada con ON DELETE CASCADE,
  * borrar en paciente_publico elimina automáticamente el registro en paciente_sensible.
+ *
+ * Si el paciente tiene citas en algún fragmento horizontal, la operación se
+ * rechaza (409) explicando cuántas son y en qué sede. Aunque otra petición
+ * creara una cita justo después de esta comprobación, la clave foránea de la
+ * BD seguiría impidiendo el borrado.
  */
 async function eliminarPaciente(idPaciente) {
+  const paciente = await pacienteRepo.obtenerPublicoPorId(idPaciente);
+  if (!paciente) {
+    throw httpError(404, `No se pudo eliminar: El paciente ${idPaciente} no existe.`);
+  }
+
+  const citasPorFragmento = await citaRepo.contarPorPaciente(idPaciente);
+  const conCitas = citasPorFragmento.filter(f => f.total > 0);
+
+  if (conCitas.length > 0) {
+    const sedes = await sedeRepo.obtenerTodas();
+    const nombreSede = new Map(sedes.map(s => [Number(s.id_sede), s.nombre]));
+    const total = conCitas.reduce((acc, f) => acc + f.total, 0);
+    const detalle = conCitas
+      .map(f => `${f.total} en ${nombreSede.get(Number(f.id_sede)) || `la sede ${f.id_sede}`}`)
+      .join(', ');
+
+    throw httpError(409, `No se puede eliminar a ${paciente.nombres} ${paciente.apellidos}: tiene ${total} cita(s) registrada(s) (${detalle}). Elimina primero esas citas.`);
+  }
+
   const eliminado = await pacienteRepo.eliminar(idPaciente);
   if (!eliminado) {
     throw httpError(404, `No se pudo eliminar: El paciente ${idPaciente} no existe.`);

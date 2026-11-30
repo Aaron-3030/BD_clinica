@@ -5,9 +5,20 @@
 //            - 'cita_ica' (Sede 1)
 //            - 'cita_lima' (Sede 2)
 //            - 'cita_arequipa' (Sede 3)
+//
+// Novedades de esta versión:
+//   · Si se pide una sede, la consulta toca SOLO el fragmento de esa sede
+//     (el motor no recorre las otras dos tablas).
+//   · Las citas devuelven `sede_nombre`.
+//   · Filtros opcionales por estado y límite de filas.
+//   · Localización de una cita en UNA consulta (obtenerPorId / localizarFragmento).
+//   · UPDATE dinámico: permite dejar un campo intacto (undefined) o
+//     modificarlo; ya no depende de COALESCE.
+//   · INSERT guarda el estado recibido (por defecto PROGRAMADA).
 // =====================================================================
 
 const { query } = require('../config/database');
+const { construirAsignaciones, limiteSeguro } = require('./sql-util');
 
 // ── Lista blanca de fragmentos horizontales (Seguridad contra inyección SQL) ──
 const FRAGMENTOS = {
@@ -16,10 +27,55 @@ const FRAGMENTOS = {
   3: 'cita_arequipa'
 };
 
-// Subconsulta de unión global que demuestra completitud matemática
-const UNION_FRAGMENTOS = Object.values(FRAGMENTOS)
-  .map(tabla => `SELECT '${tabla}' AS fragmento, id_cita, id_paciente, id_medico, id_sede, fecha_hora, motivo, estado FROM ${tabla}`)
-  .join(' UNION ALL ');
+const TABLAS_VALIDAS = Object.values(FRAGMENTOS);
+
+// Columnas que una actualización puede modificar.
+// `id_sede` NO está: cambiar de sede implicaría mover la fila a otro fragmento.
+const COLUMNAS_ACTUALIZABLES = ['fecha_hora', 'motivo', 'estado', 'id_medico', 'id_paciente'];
+
+const LIMITE_MAXIMO = 1000;
+
+/**
+ * Garantiza que el nombre de tabla provenga de la lista blanca.
+ * Es una segunda barrera: aunque un servicio se equivocara, jamás se
+ * concatenaría texto arbitrario dentro de una sentencia SQL.
+ */
+function asegurarTabla(nombreTabla) {
+  if (!TABLAS_VALIDAS.includes(nombreTabla)) {
+    throw new Error(`Fragmento no permitido: ${nombreTabla}`);
+  }
+  return nombreTabla;
+}
+
+/**
+ * Construye la unión de los fragmentos indicados.
+ * `filtro` es SQL fijo escrito en este archivo (por ejemplo "WHERE id_cita = $1"),
+ * nunca texto del usuario.
+ */
+function unionDe(tablas, filtro = '') {
+  return tablas
+    .map(tabla => `SELECT '${tabla}' AS fragmento, id_cita, id_paciente, id_medico, id_sede, fecha_hora, motivo, estado FROM ${tabla} ${filtro}`)
+    .join(' UNION ALL ');
+}
+
+// Columnas y uniones comunes de las consultas de lectura
+const COLUMNAS_LECTURA = `
+    c.fragmento,
+    c.id_cita,
+    c.id_sede,
+    s.nombre AS sede_nombre,
+    c.id_paciente,
+    c.id_medico,
+    p.nombres || ' ' || p.apellidos AS paciente,
+    m.nombres || ' ' || m.apellidos AS medico,
+    c.fecha_hora,
+    c.motivo,
+    c.estado`;
+
+const UNIONES_LECTURA = `
+    JOIN paciente_publico p ON p.id_paciente = c.id_paciente
+    JOIN medico m ON m.id_medico = c.id_medico
+    JOIN sede s ON s.id_sede = c.id_sede`;
 
 /**
  * Obtiene el nombre seguro de la tabla correspondiente a la sede.
@@ -29,56 +85,127 @@ function obtenerNombreTablaPorSede(idSede) {
 }
 
 /**
- * Consulta la unión de todos los fragmentos horizontales con datos de paciente y médico.
- * (Demostración de completitud horizontal requerida por la rúbrica).
+ * Lista citas con datos de paciente, médico y sede.
+ *
+ * @param {object}  [opciones]
+ * @param {number}  [opciones.idSede]  Si se indica, consulta SOLO el fragmento de esa sede.
+ * @param {string}  [opciones.estado]  Filtra por estado (PROGRAMADA, ATENDIDA, CANCELADA).
+ * @param {number}  [opciones.limit]   Máximo de filas (1 a 1000). Si es inválido se ignora.
+ * @returns {Promise<Array>} Más recientes primero.
+ *
+ * Sin opciones devuelve la unión de los tres fragmentos (reconstrucción
+ * horizontal completa), igual que la versión anterior.
  */
-async function obtenerTodas() {
+async function obtenerTodas({ idSede, estado, limit } = {}) {
+  let tablas = TABLAS_VALIDAS;
+  if (idSede !== undefined && idSede !== null && idSede !== '') {
+    const tabla = obtenerNombreTablaPorSede(idSede);
+    if (!tabla) return []; // No existe un fragmento para esa sede
+    tablas = [tabla];
+  }
+
+  const params = [];
+  let filtroEstado = '';
+  if (estado) {
+    params.push(estado);
+    filtroEstado = `WHERE c.estado = $${params.length}`;
+  }
+
+  let sqlLimite = '';
+  const tope = limiteSeguro(limit, LIMITE_MAXIMO);
+  if (tope) {
+    params.push(tope);
+    sqlLimite = `LIMIT $${params.length}`;
+  }
+
   const sql = `
-    SELECT c.fragmento, 
-           c.id_cita, 
-           c.id_sede, 
-           c.id_paciente, 
-           c.id_medico,
-           p.nombres || ' ' || p.apellidos AS paciente,
-           m.nombres || ' ' || m.apellidos AS medico,
-           c.fecha_hora, 
-           c.motivo, 
-           c.estado
-    FROM (${UNION_FRAGMENTOS}) c
-    JOIN paciente_publico p ON p.id_paciente = c.id_paciente
-    JOIN medico m ON m.id_medico = c.id_medico
-    ORDER BY c.fecha_hora DESC
+    SELECT ${COLUMNAS_LECTURA}
+    FROM (${unionDe(tablas)}) c
+    ${UNIONES_LECTURA}
+    ${filtroEstado}
+    ORDER BY c.fecha_hora DESC, c.id_cita DESC
+    ${sqlLimite}
   `;
-  const { rows } = await query(sql);
+  const { rows } = await query(sql, params);
+  return rows;
+}
+
+/**
+ * Busca UNA cita por su ID en cualquiera de los fragmentos, con una sola
+ * consulta (antes se probaba fragmento por fragmento).
+ * @returns {Promise<Object|null>} La cita con su `fragmento`, o null si no existe.
+ */
+async function obtenerPorId(idCita) {
+  const sql = `
+    SELECT ${COLUMNAS_LECTURA}
+    FROM (${unionDe(TABLAS_VALIDAS, 'WHERE id_cita = $1')}) c
+    ${UNIONES_LECTURA}
+  `;
+  const { rows } = await query(sql, [idCita]);
+  return rows[0] || null;
+}
+
+/**
+ * Devuelve en qué fragmento vive una cita (y su sede) sin traer el resto de datos.
+ * @returns {Promise<{fragmento: string, id_sede: number}|null>}
+ */
+async function localizarFragmento(idCita) {
+  const sql = TABLAS_VALIDAS
+    .map(tabla => `SELECT '${tabla}' AS fragmento, id_sede FROM ${tabla} WHERE id_cita = $1`)
+    .join(' UNION ALL ');
+  const { rows } = await query(sql, [idCita]);
+  return rows[0] || null;
+}
+
+/**
+ * Cuenta las citas de un paciente en cada fragmento.
+ * Sirve para explicar por qué no se puede eliminar a un paciente.
+ * @returns {Promise<Array<{fragmento: string, id_sede: number, total: number}>>}
+ *          Un elemento por fragmento (incluye los que tienen 0).
+ */
+async function contarPorPaciente(idPaciente) {
+  const sql = Object.entries(FRAGMENTOS)
+    .map(([idSede, tabla]) =>
+      `SELECT '${tabla}' AS fragmento, ${Number(idSede)} AS id_sede, COUNT(*)::int AS total FROM ${tabla} WHERE id_paciente = $1`)
+    .join(' UNION ALL ');
+  const { rows } = await query(sql, [idPaciente]);
   return rows;
 }
 
 /**
  * Inserta una nueva cita en el fragmento horizontal correspondiente.
  * El nombre de la tabla proviene estrictamente de la lista blanca.
+ * Si no se indica estado, la cita queda PROGRAMADA.
  */
-async function insertarEnFragmento(nombreTabla, { id_paciente, id_medico, id_sede, fecha_hora, motivo }) {
+async function insertarEnFragmento(nombreTabla, { id_paciente, id_medico, id_sede, fecha_hora, motivo, estado }) {
+  asegurarTabla(nombreTabla);
   const sql = `
-    INSERT INTO ${nombreTabla} (id_paciente, id_medico, id_sede, fecha_hora, motivo)
-    VALUES ($1, $2, $3, $4, $5)
+    INSERT INTO ${nombreTabla} (id_paciente, id_medico, id_sede, fecha_hora, motivo, estado)
+    VALUES ($1, $2, $3, $4, $5, $6)
     RETURNING id_cita
   `;
-  const { rows } = await query(sql, [id_paciente, id_medico, id_sede, fecha_hora, motivo]);
+  const { rows } = await query(sql, [id_paciente, id_medico, id_sede, fecha_hora, motivo, estado || 'PROGRAMADA']);
   return rows[0].id_cita;
 }
 
 /**
  * Actualiza una cita en un fragmento específico.
+ * Solo se modifican las columnas presentes en `campos` (valor !== undefined).
+ * @returns {Promise<boolean>} true si la cita existe en ese fragmento.
  */
-async function actualizarEnFragmento(nombreTabla, idCita, { fecha_hora, motivo, estado }) {
-  const sql = `
-    UPDATE ${nombreTabla}
-    SET fecha_hora = COALESCE($1, fecha_hora),
-        motivo = COALESCE($2, motivo),
-        estado = COALESCE($3, estado)
-    WHERE id_cita = $4
-  `;
-  const { rowCount } = await query(sql, [fecha_hora, motivo, estado, idCita]);
+async function actualizarEnFragmento(nombreTabla, idCita, campos = {}) {
+  asegurarTabla(nombreTabla);
+  const { asignaciones, valores } = construirAsignaciones(COLUMNAS_ACTUALIZABLES, campos);
+
+  // Nada que modificar: solo se confirma que la cita existe en este fragmento
+  if (asignaciones.length === 0) {
+    const { rowCount } = await query(`SELECT 1 FROM ${nombreTabla} WHERE id_cita = $1`, [idCita]);
+    return rowCount > 0;
+  }
+
+  valores.push(idCita);
+  const sql = `UPDATE ${nombreTabla} SET ${asignaciones.join(', ')} WHERE id_cita = $${valores.length}`;
+  const { rowCount } = await query(sql, valores);
   return rowCount > 0;
 }
 
@@ -86,17 +213,19 @@ async function actualizarEnFragmento(nombreTabla, idCita, { fecha_hora, motivo, 
  * Elimina una cita de un fragmento específico.
  */
 async function eliminarEnFragmento(nombreTabla, idCita) {
+  asegurarTabla(nombreTabla);
   const sql = `DELETE FROM ${nombreTabla} WHERE id_cita = $1`;
   const { rowCount } = await query(sql, [idCita]);
   return rowCount > 0;
 }
 
 /**
- * Ejecuta una operación de búsqueda sobre cada fragmento hasta encontrar la fila afectada.
- * Útil cuando se desconoce la sede original de la cita en peticiones PUT/DELETE por ID.
+ * Ejecuta una operación sobre cada fragmento hasta encontrar la fila afectada.
+ * Se conserva por compatibilidad: los servicios nuevos usan localizarFragmento()
+ * u obtenerPorId() para saber el fragmento con una sola consulta.
  */
 async function ejecutarEnFragmentoActivo(operacionFn) {
-  for (const tabla of Object.values(FRAGMENTOS)) {
+  for (const tabla of TABLAS_VALIDAS) {
     const afecto = await operacionFn(tabla);
     if (afecto) return tabla;
   }
@@ -107,6 +236,9 @@ module.exports = {
   FRAGMENTOS,
   obtenerNombreTablaPorSede,
   obtenerTodas,
+  obtenerPorId,
+  localizarFragmento,
+  contarPorPaciente,
   insertarEnFragmento,
   actualizarEnFragmento,
   eliminarEnFragmento,

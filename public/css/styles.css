@@ -108,7 +108,7 @@ body {
 .sidebar-footer {
   padding: 1.25rem;
   border-top: 1px solid var(--border-subtle);
-  background: rgba(0, 0, 0, 0.2);
+  background: var(--bg-app);
 }
 
 .cloud-status-card {
@@ -594,7 +594,7 @@ body {
 }
 
 .data-table th {
-  background: rgba(0, 0, 0, 0.25);
+  background: var(--bg-card-hover);
   padding: 1rem 1.25rem;
   color: var(--text-muted);
   font-weight: 600;
@@ -748,7 +748,7 @@ body {
   border-radius: var(--radius-md);
   padding: 1rem 1.25rem;
   margin-bottom: 1.25rem;
-  background: rgba(0, 0, 0, 0.15);
+  background: var(--bg-app);
 }
 
 .form-legend {
@@ -809,7 +809,7 @@ body {
   align-items: center;
   justify-content: flex-end;
   gap: 0.75rem;
-  background: rgba(0, 0, 0, 0.1);
+  background: var(--bg-card-hover);
 }
 
 /* ── 8. TOASTS / NOTIFICACIONES FLOTANTES ── */
@@ -882,4 +882,274 @@ body {
   width: 48px;
   height: 48px;
   stroke: var(--text-faint);
+}
+
+/* =====================================================================
+   Capa 5 · Ajustes mínimos por el cambio de marcado
+   ===================================================================== */
+
+/* El menú lateral pasó de <div> a <button>: ocupa todo el ancho y alinea al inicio, igual que antes */
+.nav-item {
+  width: 100%;
+  text-align: start;
+}
+
+/* Insignia de una sede que aún no tiene color propio en la hoja de estilos */
+.badge-sede.sede-otra {
+  background: rgba(148, 163, 184, 0.12);
+  color: var(--text-muted);
+  border: 1px solid rgba(148, 163, 184, 0.3);
+}
+
+/* =====================================================================
+   Capa 6 · Accesibilidad, módulos y diseño adaptable
+   ===================================================================== */
+
+/* ── Foco visible para quien navega con teclado ── */
+:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+
+.form-control:focus-visible,
+.search-box input:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 1px;
+}
+
+/* ── Respeta a quien pide menos movimiento ── */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* ── Clases que reemplazan estilos escritos dentro de las plantillas de JS ── */
+.col-id { font-family: var(--font-mono); color: var(--primary); }
+.col-mono { font-family: var(--font-mono); font-weight: 600; }
+.col-tabla { font-family: var(--font-mono); font-weight: 700; color: var(--text-main); }
+.col-criterio { font-size: 0.825rem; color: var(--text-muted); font-family: var(--font-mono); }
+.col-filas { font-size: 1.15rem; font-weight: 700; font-family: var(--font-mono); color: var(--primary); }
+.badge-tag.neutro { background: rgba(255, 255, 255, 0.05); }
+.badge-tag.pequena { font-size: 0.72rem; }
+.empty-state.con-error { color: var(--color-danger); }
+
+/* Los iconos de acción de las tablas no deben encogerse */
+.cell-actions .btn svg { flex-shrink: 0; }
+
+/* ── Paneles de resultado (simulador de rollback y verificación en vivo) ── */
+.resultado {
+  border: 1px solid var(--border-medium);
+  border-radius: var(--radius-sm);
+  padding: 0.85rem 1.1rem;
+  margin-top: 0.5rem;
+  font-family: var(--font-sans);
+  font-size: 0.85rem;
+  line-height: 1.55;
+  color: var(--text-main);
+}
+.resultado.ok { background: rgba(16, 185, 129, 0.1); border-color: var(--color-success); }
+.resultado.error { background: rgba(244, 63, 94, 0.1); border-color: var(--color-danger); }
+.resultado.aviso { background: rgba(245, 158, 11, 0.1); border-color: var(--color-warning); }
+.resultado .resultado-titulo { display: block; font-size: 0.95rem; font-weight: 700; margin-bottom: 0.35rem; }
+.resultado.ok .resultado-titulo { color: var(--color-success); }
+.resultado.error .resultado-titulo { color: var(--color-danger); }
+.resultado.aviso .resultado-titulo { color: var(--color-warning); }
+.resultado ul { margin: 0.5rem 0 0 1.1rem; list-style: disc; color: var(--text-muted); }
+.resultado li { margin-bottom: 0.2rem; }
+.resultado code { font-family: var(--font-mono); color: var(--primary); }
+.resultado .nota { display: block; margin-top: 0.5rem; font-size: 0.78rem; color: var(--text-muted); }
+
+.verificacion-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+  gap: 1rem;
+  margin-top: 1rem;
+}
+.verificacion-bloque {
+  background: var(--bg-card);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  padding: 1rem 1.25rem;
+}
+.verificacion-bloque h3 { font-size: 0.9rem; margin-bottom: 0.5rem; color: var(--text-main); }
+.chequeo { display: flex; gap: 0.6rem; align-items: flex-start; padding: 0.3rem 0; font-size: 0.85rem; color: var(--text-muted); }
+.chequeo .icono { font-weight: 700; width: 1.1rem; flex-shrink: 0; text-align: center; }
+.chequeo.ok .icono { color: var(--color-success); }
+.chequeo.mal .icono { color: var(--color-danger); }
+.chequeo.mal { color: var(--text-main); }
+
+/* ── Botón de menú (solo en pantallas pequeñas) ── */
+.menu-toggle {
+  display: none;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  flex-shrink: 0;
+  background: var(--bg-card);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  color: var(--text-main);
+  cursor: pointer;
+}
+.sidebar-backdrop { display: none; }
+
+/* ── Tabletas y celulares ── */
+@media (max-width: 900px) {
+  .menu-toggle { display: inline-flex; }
+
+  /* La barra lateral se convierte en un panel que se desliza desde la izquierda */
+  .sidebar {
+    position: fixed;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    width: min(280px, 85vw);
+    z-index: 50;
+    transform: translateX(-100%);
+    visibility: hidden; /* oculta también para el teclado y los lectores de pantalla */
+    transition: transform var(--transition-normal), visibility 0s linear 0.3s;
+  }
+  body.menu-abierto .sidebar {
+    transform: none;
+    visibility: visible;
+    transition-delay: 0s;
+  }
+  body.menu-abierto .sidebar-backdrop {
+    display: block;
+    position: fixed;
+    inset: 0;
+    z-index: 40;
+    background: var(--bg-modal-backdrop);
+  }
+
+  .topbar { height: 64px; padding: 0 1rem; }
+  .topbar-left { min-width: 0; }
+  .page-title { font-size: 1.05rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .topbar-badge { display: none; }
+  .views-container { padding: 1rem; }
+  .data-table { min-width: 640px; } /* la tabla se desplaza dentro de su contenedor, no la página */
+}
+
+@media (max-width: 640px) {
+  .form-grid-2 { grid-template-columns: 1fr; }
+  .table-toolbar { flex-direction: column; align-items: stretch; }
+  .filter-actions { flex-wrap: wrap; }
+  .view-toggle-wrapper { flex-wrap: wrap; }
+  .modal-container { width: calc(100vw - 1.5rem); max-height: calc(100vh - 1.5rem); }
+  .topbar-right .btn span { display: none; } /* en celular el botón Sincronizar muestra solo el icono */
+}
+
+/* El atributo hidden debe ganar siempre: reglas como .form-group { display: ... } lo anulaban */
+[hidden] {
+  display: none !important;
+}
+
+/* Campos bloqueados (por ejemplo, el paciente y la sede al editar una cita) */
+.form-control:disabled {
+  opacity: 0.65;
+  cursor: not-allowed;
+}
+
+/* Las fechas no se parten en dos líneas */
+.col-fecha {
+  white-space: nowrap;
+}
+
+/* ── 9. DIVULGACIÓN PROGRESIVA Y STEPPERS ── */
+.form-stepper {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 1.25rem;
+  padding: 0.75rem 1rem;
+  background: var(--bg-app);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+}
+
+.step-indicator {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  color: var(--text-faint);
+  font-size: 0.8rem;
+  font-weight: 500;
+  transition: color var(--transition-fast);
+}
+
+.step-indicator.active {
+  color: var(--primary);
+  font-weight: 600;
+}
+
+.step-indicator.completed {
+  color: var(--color-success);
+}
+
+.step-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border-radius: var(--radius-full);
+  background: var(--border-medium);
+  color: var(--text-inverse);
+  font-size: 0.75rem;
+  font-weight: 700;
+}
+
+.step-indicator.active .step-badge {
+  background: var(--primary);
+}
+
+.step-indicator.completed .step-badge {
+  background: var(--color-success);
+}
+
+.step-line {
+  flex: 1;
+  height: 2px;
+  background: var(--border-subtle);
+  margin: 0 0.75rem;
+}
+
+.step-line.active {
+  background: var(--primary);
+}
+
+.step-pane {
+  display: block;
+}
+
+.step-pane.hidden-step {
+  display: none !important;
+}
+
+/* Avatar de paciente para lectura visual rápida */
+.patient-avatar {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  border-radius: var(--radius-full);
+  background: var(--primary-dim);
+  color: var(--primary);
+  font-weight: 700;
+  font-size: 0.75rem;
+  margin-right: 0.5rem;
+  vertical-align: middle;
+  border: 1px solid rgba(2, 132, 199, 0.2);
+}
+
+.stepper-nav-btns {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
 }

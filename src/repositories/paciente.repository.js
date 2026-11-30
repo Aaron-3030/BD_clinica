@@ -4,9 +4,22 @@
 // Propósito: Operaciones SQL directas sobre los fragmentos verticales:
 //            - 'paciente_publico' (datos generales)
 //            - 'paciente_sensible' (datos confidenciales y de salud)
+//
+// Novedades de esta versión:
+//   · Las lecturas devuelven `sede_nombre` (sede de registro).
+//   · UPDATE dinámico: undefined = no tocar, null = borrar el valor,
+//     otro valor = modificar. Ya no se usa COALESCE, que impedía borrar
+//     teléfono, correo, dirección, grupo sanguíneo o alergias.
+//   · `existe()` permite verificar y bloquear la fila dentro de una transacción.
+//   · `obtenerPublicoPorId()` lee solo el fragmento público.
 // =====================================================================
 
 const { query } = require('../config/database');
+const { construirAsignaciones } = require('./sql-util');
+
+// Listas blancas de columnas actualizables en cada fragmento vertical
+const COLUMNAS_PUBLICAS = ['nombres', 'apellidos', 'fecha_nacimiento', 'sexo', 'id_sede_registro'];
+const COLUMNAS_SENSIBLES = ['dni', 'telefono', 'correo', 'direccion', 'grupo_sanguineo', 'alergias'];
 
 /**
  * Consulta únicamente el fragmento público de pacientes.
@@ -14,12 +27,29 @@ const { query } = require('../config/database');
  */
 async function obtenerSoloPublicos() {
   const sql = `
-    SELECT id_paciente, nombres, apellidos, fecha_nacimiento, sexo, id_sede_registro
-    FROM paciente_publico
-    ORDER BY id_paciente ASC
+    SELECT p.id_paciente, p.nombres, p.apellidos, p.fecha_nacimiento, p.sexo,
+           p.id_sede_registro, sd.nombre AS sede_nombre
+    FROM paciente_publico p
+    JOIN sede sd ON sd.id_sede = p.id_sede_registro
+    ORDER BY p.id_paciente ASC
   `;
   const { rows } = await query(sql);
   return rows;
+}
+
+/**
+ * Obtiene un paciente leyendo SOLO el fragmento público (sin datos sensibles).
+ */
+async function obtenerPublicoPorId(idPaciente) {
+  const sql = `
+    SELECT p.id_paciente, p.nombres, p.apellidos, p.fecha_nacimiento, p.sexo,
+           p.id_sede_registro, sd.nombre AS sede_nombre
+    FROM paciente_publico p
+    JOIN sede sd ON sd.id_sede = p.id_sede_registro
+    WHERE p.id_paciente = $1
+  `;
+  const { rows } = await query(sql, [idPaciente]);
+  return rows[0] || null;
 }
 
 /**
@@ -29,10 +59,12 @@ async function obtenerSoloPublicos() {
  */
 async function obtenerReconstruidos() {
   const sql = `
-    SELECT p.id_paciente, p.nombres, p.apellidos, p.fecha_nacimiento, p.sexo, p.id_sede_registro,
+    SELECT p.id_paciente, p.nombres, p.apellidos, p.fecha_nacimiento, p.sexo,
+           p.id_sede_registro, sd.nombre AS sede_nombre,
            s.dni, s.telefono, s.correo, s.direccion, s.grupo_sanguineo, s.alergias
     FROM paciente_publico p
     JOIN paciente_sensible s ON s.id_paciente = p.id_paciente
+    JOIN sede sd ON sd.id_sede = p.id_sede_registro
     ORDER BY p.id_paciente ASC
   `;
   const { rows } = await query(sql);
@@ -44,14 +76,33 @@ async function obtenerReconstruidos() {
  */
 async function obtenerPorId(idPaciente) {
   const sql = `
-    SELECT p.id_paciente, p.nombres, p.apellidos, p.fecha_nacimiento, p.sexo, p.id_sede_registro,
+    SELECT p.id_paciente, p.nombres, p.apellidos, p.fecha_nacimiento, p.sexo,
+           p.id_sede_registro, sd.nombre AS sede_nombre,
            s.dni, s.telefono, s.correo, s.direccion, s.grupo_sanguineo, s.alergias
     FROM paciente_publico p
     JOIN paciente_sensible s ON s.id_paciente = p.id_paciente
+    JOIN sede sd ON sd.id_sede = p.id_sede_registro
     WHERE p.id_paciente = $1
   `;
   const { rows } = await query(sql, [idPaciente]);
   return rows[0] || null;
+}
+
+/**
+ * Verifica que el paciente exista. Pensado para usarse DENTRO de una transacción:
+ * con { bloquear: true } la fila queda bloqueada (FOR UPDATE) hasta el COMMIT/ROLLBACK,
+ * de modo que otra petición no pueda modificarla o borrarla en medio de la operación.
+ *
+ * @param {object}  client   Cliente de la transacción (o un objeto con método query).
+ * @param {number}  idPaciente
+ * @param {object}  [opciones]
+ * @param {boolean} [opciones.bloquear=false]
+ * @returns {Promise<boolean>}
+ */
+async function existe(client, idPaciente, { bloquear = false } = {}) {
+  const sql = `SELECT 1 FROM paciente_publico WHERE id_paciente = $1${bloquear ? ' FOR UPDATE' : ''}`;
+  const { rowCount } = await client.query(sql, [idPaciente]);
+  return rowCount > 0;
 }
 
 /**
@@ -81,55 +132,63 @@ async function insertarSensible(client, idPaciente, { dni, telefono, correo, dir
 }
 
 /**
- * Actualiza los datos generales en el fragmento público.
+ * Ejecuta un UPDATE dinámico sobre un fragmento vertical.
+ * Si no hay columnas que modificar, solo comprueba que la fila exista
+ * (devuelve 1 si existe, 0 si no), igual que un UPDATE normal.
  */
-async function actualizarPublico(client, idPaciente, { nombres, apellidos, fecha_nacimiento, sexo, id_sede_registro }) {
-  const sql = `
-    UPDATE paciente_publico
-    SET nombres = COALESCE($1, nombres),
-        apellidos = COALESCE($2, apellidos),
-        fecha_nacimiento = COALESCE($3, fecha_nacimiento),
-        sexo = COALESCE($4, sexo),
-        id_sede_registro = COALESCE($5, id_sede_registro)
-    WHERE id_paciente = $6
-  `;
-  const { rowCount } = await client.query(sql, [nombres, apellidos, fecha_nacimiento, sexo, id_sede_registro, idPaciente]);
+async function actualizarFragmento(client, tabla, columnas, idPaciente, datos) {
+  const { asignaciones, valores } = construirAsignaciones(columnas, datos);
+
+  if (asignaciones.length === 0) {
+    const { rowCount } = await client.query(`SELECT 1 FROM ${tabla} WHERE id_paciente = $1`, [idPaciente]);
+    return rowCount;
+  }
+
+  valores.push(idPaciente);
+  const sql = `UPDATE ${tabla} SET ${asignaciones.join(', ')} WHERE id_paciente = $${valores.length}`;
+  const { rowCount } = await client.query(sql, valores);
   return rowCount;
 }
 
 /**
- * Actualiza los datos médicos y de contacto en el fragmento sensible.
+ * Actualiza los datos generales en el fragmento público.
+ * @returns {Promise<number>} Filas afectadas (o existentes, si no había cambios).
  */
-async function actualizarSensible(client, idPaciente, { dni, telefono, correo, direccion, grupo_sanguineo, alergias }) {
-  const sql = `
-    UPDATE paciente_sensible
-    SET dni = COALESCE($1, dni),
-        telefono = COALESCE($2, telefono),
-        correo = COALESCE($3, correo),
-        direccion = COALESCE($4, direccion),
-        grupo_sanguineo = COALESCE($5, grupo_sanguineo),
-        alergias = COALESCE($6, alergias)
-    WHERE id_paciente = $7
-  `;
-  const { rowCount } = await client.query(sql, [dni, telefono, correo, direccion, grupo_sanguineo, alergias, idPaciente]);
-  return rowCount;
+async function actualizarPublico(client, idPaciente, datos = {}) {
+  return actualizarFragmento(client, 'paciente_publico', COLUMNAS_PUBLICAS, idPaciente, datos);
+}
+
+/**
+ * Actualiza los datos médicos y de contacto en el fragmento sensible.
+ * Pasar null en teléfono, correo, dirección, grupo_sanguineo o alergias
+ * borra el valor guardado; pasar undefined lo deja intacto.
+ * @returns {Promise<number>} Filas afectadas (o existentes, si no había cambios).
+ */
+async function actualizarSensible(client, idPaciente, datos = {}) {
+  return actualizarFragmento(client, 'paciente_sensible', COLUMNAS_SENSIBLES, idPaciente, datos);
 }
 
 /**
  * Elimina un paciente de 'paciente_publico'.
  * Por la restricción de clave foránea con 'ON DELETE CASCADE' definida en SQL,
  * PostgreSQL elimina en cascada de forma atómica su registro correspondiente en 'paciente_sensible'.
+ * Si el paciente tiene citas en cualquier fragmento horizontal, PostgreSQL lo rechaza (23503).
+ *
+ * @param {number} idPaciente
+ * @param {object} [client] Cliente de transacción opcional; sin él se usa el pool.
  */
-async function eliminar(idPaciente) {
-  const sql = 'DELETE FROM paciente_publico WHERE id_paciente = $1';
-  const { rowCount } = await query(sql, [idPaciente]);
+async function eliminar(idPaciente, client = null) {
+  const ejecutor = client || { query };
+  const { rowCount } = await ejecutor.query('DELETE FROM paciente_publico WHERE id_paciente = $1', [idPaciente]);
   return rowCount > 0;
 }
 
 module.exports = {
   obtenerSoloPublicos,
+  obtenerPublicoPorId,
   obtenerReconstruidos,
   obtenerPorId,
+  existe,
   insertarPublico,
   insertarSensible,
   actualizarPublico,

@@ -4,13 +4,16 @@
 // =====================================================================
 
 const DashboardModule = (() => {
+  const CITAS_RECIENTES = 6;
+
   async function cargarMetricas() {
     try {
-      // Consultas paralelas a la API
-      const [distribucion, medicos, citas] = await Promise.all([
+      // Consultas paralelas a la API. Las citas recientes se piden ya limitadas:
+      // el servidor devuelve solo las 6 más nuevas en vez de todas las citas.
+      const [distribucion, medicos, recientes] = await Promise.all([
         API.get('/distribucion?formato=analytics'),
         API.get('/medicos'),
-        API.get('/citas')
+        API.get(API.url('/citas', { limit: CITAS_RECIENTES }))
       ]);
 
       // 1. Renderizar KPIs
@@ -25,24 +28,16 @@ const DashboardModule = (() => {
       document.getElementById('kpi-paridad').textContent = paridadOk ? '100% OK' : 'Desfase';
 
       // 2. Renderizar Barras de Fragmentación Horizontal
-      const ica = distribucion?.citas_por_sede?.ica || { filas: 0, porcentaje: 0 };
-      const lima = distribucion?.citas_por_sede?.lima || { filas: 0, porcentaje: 0 };
-      const arequipa = distribucion?.citas_por_sede?.arequipa || { filas: 0, porcentaje: 0 };
+      const sinDatos = { filas: 0, porcentaje: 0 };
+      const porSede = distribucion?.citas_por_sede || {};
+      [['ica', porSede.ica], ['lima', porSede.lima], ['arequipa', porSede.arequipa]].forEach(([clave, datos]) => {
+        const { filas, porcentaje } = datos || sinDatos;
+        document.getElementById(`dash-${clave}-bar`).style.width = `${porcentaje}%`;
+        document.getElementById(`dash-${clave}-meta`).textContent = `${filas} citas (${porcentaje}%)`;
+      });
 
-      // Ica
-      document.getElementById('dash-ica-bar').style.width = `${ica.porcentaje}%`;
-      document.getElementById('dash-ica-meta').textContent = `${ica.filas} citas (${ica.porcentaje}%)`;
-
-      // Lima
-      document.getElementById('dash-lima-bar').style.width = `${lima.porcentaje}%`;
-      document.getElementById('dash-lima-meta').textContent = `${lima.filas} citas (${lima.porcentaje}%)`;
-
-      // Arequipa
-      document.getElementById('dash-arequipa-bar').style.width = `${arequipa.porcentaje}%`;
-      document.getElementById('dash-arequipa-meta').textContent = `${arequipa.filas} citas (${arequipa.porcentaje}%)`;
-
-      // 3. Renderizar Citas Recientes (Últimas 5)
-      renderizarCitasRecientes(citas);
+      // 3. Renderizar Citas Recientes
+      renderizarCitasRecientes(recientes);
 
     } catch (err) {
       console.error('Error al cargar dashboard:', err);
@@ -55,23 +50,19 @@ const DashboardModule = (() => {
     if (!tbody) return;
 
     if (!Array.isArray(citas) || citas.length === 0) {
-      tbody.innerHTML = `<tr><td colspan="6" class="empty-state">No hay citas registradas en los fragmentos.</td></tr>`;
+      UI.render(tbody, UI.html`<tr><td colspan="6" class="empty-state">No hay citas registradas en los fragmentos.</td></tr>`);
       return;
     }
 
-    // Tomar las 6 citas más recientes
-    const recientes = citas.slice(0, 6);
-
-    tbody.innerHTML = recientes.map(c => `
+    UI.render(tbody, UI.html`${citas.map((c) => UI.html`
       <tr>
-        <td style="font-family: var(--font-mono); color: var(--primary);">#${c.id_cita}</td>
-        <td><strong>${c.paciente_nombres || ('Paciente #' + c.id_paciente)}</strong></td>
-        <td>${c.medico_nombres || ('Dr. #' + c.id_medico)}</td>
+        <td class="col-id">#${c.id_cita}</td>
+        <td><strong>${c.paciente || `Paciente #${c.id_paciente}`}</strong></td>
+        <td>${c.medico || `Dr. #${c.id_medico}`}</td>
         <td>${UI.getSedeBadge(c.id_sede, c.sede_nombre)}</td>
-        <td>${UI.formatDateTime(c.fecha_hora)}</td>
+        <td class="col-fecha">${UI.formatDateTime(c.fecha_hora)}</td>
         <td>${UI.getEstadoBadge(c.estado)}</td>
-      </tr>
-    `).join('');
+      </tr>`)}`);
   }
 
   return {

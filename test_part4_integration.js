@@ -74,12 +74,12 @@ async function runTests() {
     const r3 = await request(server, '/api/medicos');
     assert(r3.status === 200 && Array.isArray(r3.body) && r3.body.length >= 9, `GET /api/medicos retorna médicos (obtenidos: ${r3.body?.length})`);
 
-    const r4 = await request(server, '/api/medicos/1');
-    assert(r4.status === 200 && Array.isArray(r4.body) && r4.body.every(m => m.id_sede === 1), 'GET /api/medicos/1 retorna solo médicos de sede 1 (Ica)');
+    const r4 = await request(server, '/api/medicos?sede=1');
+    assert(r4.status === 200 && Array.isArray(r4.body) && r4.body.length > 0 && r4.body.every(m => m.id_sede === 1), 'GET /api/medicos?sede=1 retorna solo médicos de sede 1 (Ica)');
 
     // 4. Pacientes (Reconstruidos vs Públicos)
-    const r5 = await request(server, '/api/pacientes');
-    assert(r5.status === 200 && Array.isArray(r5.body) && r5.body[0].dni !== undefined, 'GET /api/pacientes retorna pacientes reconstruidos con DNI (JOIN vertical)');
+    const r5 = await request(server, '/api/pacientes?vista=completa');
+    assert(r5.status === 200 && Array.isArray(r5.body) && r5.body[0].dni !== undefined, 'GET /api/pacientes?vista=completa retorna pacientes reconstruidos con DNI (JOIN vertical)');
 
     const r6 = await request(server, '/api/pacientes?tipo=publico');
     assert(r6.status === 200 && Array.isArray(r6.body) && r6.body[0].dni === undefined, 'GET /api/pacientes?tipo=publico omite datos sensibles (DNI)');

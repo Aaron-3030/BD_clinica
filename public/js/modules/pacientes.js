@@ -1,116 +1,238 @@
 // =====================================================================
 // BD-CLINICA · Módulo de Gestión de Pacientes (Fragmentación Vertical)
 // Archivo: public/js/modules/pacientes.js
+//
+// Principio de mínimo privilegio: la tabla se abre en el modo "Solo Público"
+// (solo el fragmento paciente_publico). Los datos confidenciales únicamente se
+// descargan cuando la persona elige el modo "Reconstruido (JOIN)".
+// Para abrir la aplicación en el modo completo, cambiar VISTA_INICIAL a 'completa'.
 // =====================================================================
 
 const PacientesModule = (() => {
-  let pacientesCache = [];
-  let modoSoloPublico = false;
+  const VISTA_INICIAL = 'publica'; // 'publica' | 'completa'
+
+  let pacientes = [];
+  let vista = VISTA_INICIAL;
+  let filtro = '';
+  let numeroConsulta = 0; // descarta respuestas viejas si se cambia de modo rápidamente
+
+  const esPublica = () => vista === 'publica';
+  const COLUMNAS_COMPLETA = 9;
+  const COLUMNAS_PUBLICA = 6;
+
+  // ── Lectura ──
 
   async function cargarPacientes() {
     const tbody = document.getElementById('pacientes-table-body');
     if (!tbody) return;
 
-    tbody.innerHTML = `<tr><td colspan="9" class="empty-state">Consultando fragmento vertical en Neon...</td></tr>`;
+    const consulta = ++numeroConsulta;
+    const columnas = esPublica() ? COLUMNAS_PUBLICA : COLUMNAS_COMPLETA;
+    UI.render(tbody, UI.html`<tr><td colspan="${columnas}" class="empty-state">Consultando fragmento vertical en Neon...</td></tr>`);
 
     try {
-      const endpoint = modoSoloPublico ? '/pacientes?tipo=publico' : '/pacientes';
-      pacientesCache = await API.get(endpoint);
+      const datos = await API.get(API.url('/pacientes', { vista }));
+      if (consulta !== numeroConsulta) return; // llegó una respuesta de un modo anterior
+      pacientes = datos;
       renderizarTabla();
     } catch (err) {
-      tbody.innerHTML = `<tr><td colspan="9" class="empty-state" style="color: var(--color-danger);">Error al cargar pacientes: ${err.message}</td></tr>`;
+      if (consulta !== numeroConsulta) return;
+      UI.render(tbody, UI.html`<tr><td colspan="${columnas}" class="empty-state con-error">Error al cargar pacientes: ${err.message}</td></tr>`);
       UI.showToast('Error', 'No se pudo obtener la lista de pacientes.', 'error');
     }
   }
 
-  function renderizarTabla(filtro = '') {
+  function renderizarTabla() {
     const tbody = document.getElementById('pacientes-table-body');
     if (!tbody) return;
 
-    // Actualizar visibilidad de columnas sensibles en encabezado
-    const colSensibles = document.querySelectorAll('.col-sensible');
-    colSensibles.forEach(th => {
-      th.style.display = modoSoloPublico ? 'none' : '';
-    });
+    // Las columnas confidenciales solo existen en el modo reconstruido
+    document.querySelectorAll('#view-pacientes .col-sensible').forEach((th) => { th.hidden = esPublica(); });
 
-    const textoFiltro = filtro.toLowerCase().trim();
-    const filtrados = pacientesCache.filter(p => {
+    const texto = filtro.toLowerCase().trim();
+    const filtrados = pacientes.filter((p) => {
       const nombreCompleto = `${p.nombres || ''} ${p.apellidos || ''}`.toLowerCase();
-      const dni = String(p.dni || '');
-      return nombreCompleto.includes(textoFiltro) || dni.includes(textoFiltro);
+      return nombreCompleto.includes(texto) || String(p.dni || '').includes(texto);
     });
 
     if (filtrados.length === 0) {
-      const spanCols = modoSoloPublico ? 6 : 9;
-      tbody.innerHTML = `<tr><td colspan="${spanCols}" class="empty-state">No se encontraron pacientes registrados.</td></tr>`;
+      const mensaje = texto ? 'Ningún paciente coincide con la búsqueda.' : 'No se encontraron pacientes registrados.';
+      UI.render(tbody, UI.html`<tr><td colspan="${esPublica() ? COLUMNAS_PUBLICA : COLUMNAS_COMPLETA}" class="empty-state">${mensaje}</td></tr>`);
       return;
     }
 
-    tbody.innerHTML = filtrados.map(p => {
-      const celdaDni = modoSoloPublico ? '' : `<td style="font-family: var(--font-mono); font-weight: 600;">${p.dni || '-'}</td>`;
-      const celdaTel = modoSoloPublico ? '' : `<td>${p.telefono || '-'}</td>`;
-      const celdaSangre = modoSoloPublico ? '' : `<td><span class="badge-tag sql">${p.grupo_sanguineo || 'N/D'}</span></td>`;
+    const iniciales = (p) => {
+      const n = (p.nombres || '').trim().charAt(0).toUpperCase();
+      const a = (p.apellidos || '').trim().charAt(0).toUpperCase();
+      return `${n}${a}` || 'P';
+    };
 
-      return `
-        <tr>
-          <td style="font-family: var(--font-mono); color: var(--primary);">#${p.id_paciente}</td>
-          <td><strong>${p.nombres} ${p.apellidos}</strong></td>
-          <td>${UI.getSedeBadge(p.id_sede_registro, p.sede_nombre)}</td>
-          <td><span class="badge-tag" style="background: rgba(255,255,255,0.05);">${p.sexo === 'M' ? '♂ Masc' : '♀ Fem'}</span></td>
-          <td>${UI.formatDate(p.fecha_nacimiento)}</td>
-          ${celdaDni}
-          ${celdaTel}
-          ${celdaSangre}
-          <td>
-            <div class="cell-actions">
-              <button class="btn btn-secondary btn-sm" onclick="PacientesModule.abrirEditar(${p.id_paciente})" title="Editar Paciente">
-                <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2">
-                  <path d="M12 20h9M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/>
-                </svg>
-              </button>
-              <button class="btn btn-danger btn-sm" onclick="PacientesModule.confirmarEliminar(${p.id_paciente}, '${p.nombres} ${p.apellidos}')" title="Eliminar Paciente">
-                <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2">
-                  <polyline points="3 6 5 6 21 6M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>
-                </svg>
-              </button>
-            </div>
-          </td>
-        </tr>
-      `;
-    }).join('');
+    UI.render(tbody, UI.html`${filtrados.map((p) => UI.html`
+      <tr>
+        <td class="col-id">#${p.id_paciente}</td>
+        <td>
+          <span class="patient-avatar">${iniciales(p)}</span>
+          <strong>${p.nombres} ${p.apellidos}</strong>
+        </td>
+        <td>${UI.getSedeBadge(p.id_sede_registro, p.sede_nombre)}</td>
+        <td><span class="badge-tag neutro">${p.sexo === 'M' ? 'Masculino' : 'Femenino'}</span></td>
+        <td class="col-fecha">${UI.formatDate(p.fecha_nacimiento)}</td>
+        ${esPublica() ? '' : UI.html`
+          <td class="col-mono">${p.dni || '-'}</td>
+          <td>${p.telefono || '-'}</td>
+          <td><span class="badge-tag sql">${p.grupo_sanguineo || 'N/D'}</span></td>`}
+        <td>
+          <div class="cell-actions">
+            <button type="button" class="btn btn-secondary btn-sm" data-accion="editar" data-id="${p.id_paciente}"
+                    title="Editar ficha" aria-label="${`Editar ficha de ${p.nombres} ${p.apellidos}`}">${UI.icono('editar')}</button>
+            <button type="button" class="btn btn-danger btn-sm" data-accion="eliminar" data-id="${p.id_paciente}"
+                    title="Eliminar paciente" aria-label="${`Eliminar a ${p.nombres} ${p.apellidos}`}">${UI.icono('eliminar')}</button>
+          </div>
+        </td>
+      </tr>`)}`);
+  }
+
+  // ── Modo de consulta ──
+
+  function cambiarVista(nuevaVista) {
+    if (vista === nuevaVista) return;
+    vista = nuevaVista;
+    actualizarControles();
+    cargarPacientes();
+  }
+
+  function actualizarControles() {
+    const btnJoin = document.getElementById('toggle-paciente-join');
+    const btnPublic = document.getElementById('toggle-paciente-public');
+    if (btnJoin && btnPublic) {
+      btnJoin.classList.toggle('active', !esPublica());
+      btnPublic.classList.toggle('active', esPublica());
+      btnJoin.setAttribute('aria-pressed', String(!esPublica()));
+      btnPublic.setAttribute('aria-pressed', String(esPublica()));
+    }
+    const buscador = document.getElementById('input-search-paciente');
+    if (buscador) {
+      buscador.placeholder = esPublica()
+        ? 'Buscar por nombres o apellidos...'
+        : 'Buscar por nombres, apellidos o DNI...';
+    }
+  }
+
+  // ── Formulario y Stepper (Divulgación Progresiva) ──
+
+  let pasoActual = 1;
+
+  function irAPaso(paso) {
+    pasoActual = paso;
+    const pane1 = document.getElementById('pane-paciente-1');
+    const pane2 = document.getElementById('pane-paciente-2');
+    const ind1 = document.getElementById('step-ind-paciente-1');
+    const ind2 = document.getElementById('step-ind-paciente-2');
+    const line = document.getElementById('step-line-paciente');
+    const btnPrev = document.getElementById('btn-paciente-prev');
+    const btnNext = document.getElementById('btn-paciente-next');
+    const btnSubmit = document.getElementById('btn-submit-paciente');
+
+    if (!pane1 || !pane2) return;
+
+    const sensibleHabilitado = !document.getElementById('fieldset-sensible').disabled;
+
+    if (!sensibleHabilitado) {
+      // Modo solo público: solo se muestra el paso 1
+      pane1.classList.remove('hidden-step');
+      pane2.classList.add('hidden-step');
+      if (ind1) { ind1.classList.add('active'); ind1.classList.remove('completed'); }
+      if (ind2) { ind2.classList.remove('active', 'completed'); }
+      if (line) line.classList.remove('active');
+      if (btnPrev) btnPrev.classList.add('hidden-step');
+      if (btnNext) btnNext.classList.add('hidden-step');
+      if (btnSubmit) btnSubmit.classList.remove('hidden-step');
+      return;
+    }
+
+    if (paso === 1) {
+      pane1.classList.remove('hidden-step');
+      pane2.classList.add('hidden-step');
+      if (ind1) { ind1.classList.add('active'); ind1.classList.remove('completed'); }
+      if (ind2) { ind2.classList.remove('active', 'completed'); }
+      if (line) line.classList.remove('active');
+      if (btnPrev) btnPrev.classList.add('hidden-step');
+      if (btnNext) btnNext.classList.remove('hidden-step');
+      if (btnSubmit) btnSubmit.classList.add('hidden-step');
+    } else {
+      pane1.classList.add('hidden-step');
+      pane2.classList.remove('hidden-step');
+      if (ind1) { ind1.classList.remove('active'); ind1.classList.add('completed'); }
+      if (ind2) { ind2.classList.add('active'); }
+      if (line) line.classList.add('active');
+      if (btnPrev) btnPrev.classList.remove('hidden-step');
+      if (btnNext) btnNext.classList.add('hidden-step');
+      if (btnSubmit) btnSubmit.classList.remove('hidden-step');
+    }
+  }
+
+  function validarPaso1() {
+    const nombres = document.getElementById('paciente-nombres');
+    const apellidos = document.getElementById('paciente-apellidos');
+    const nacimiento = document.getElementById('paciente-nacimiento');
+    const sexo = document.getElementById('paciente-sexo');
+    const sede = document.getElementById('paciente-sede');
+
+    return nombres.reportValidity() && apellidos.reportValidity() && nacimiento.reportValidity() && sexo.reportValidity() && sede.reportValidity();
+  }
+
+  /** Muestra u oculta el bloque confidencial del formulario (oculto = deshabilitado: no se valida ni se envía). */
+  function mostrarBloqueSensible(visible) {
+    const bloque = document.getElementById('fieldset-sensible');
+    const stepper = document.getElementById('stepper-paciente');
+    if (!bloque) return;
+    bloque.hidden = !visible;
+    bloque.disabled = !visible;
+    if (stepper) stepper.hidden = !visible;
   }
 
   function abrirCrear() {
     document.getElementById('form-paciente').reset();
     document.getElementById('paciente-id').value = '';
-    document.getElementById('modal-paciente-title').textContent = 'Registrar Nuevo Paciente (Transacción Vertical)';
+    document.getElementById('modal-paciente-title').textContent = 'Registrar Nuevo Paciente';
     document.getElementById('paciente-dni').disabled = false;
+    mostrarBloqueSensible(true);
+    irAPaso(1);
     UI.openModal('modal-paciente');
   }
 
   async function abrirEditar(idPaciente) {
     try {
-      const p = await API.get(`/pacientes/${idPaciente}`);
+      // En el modo público solo se lee (y se edita) el fragmento público
+      const p = await API.get(API.url(`/pacientes/${idPaciente}`, { vista }));
+      document.getElementById('form-paciente').reset();
       document.getElementById('paciente-id').value = p.id_paciente;
-      document.getElementById('modal-paciente-title').textContent = `Editar Paciente #${p.id_paciente} (Ambos Fragmentos)`;
 
       document.getElementById('paciente-nombres').value = p.nombres || '';
       document.getElementById('paciente-apellidos').value = p.apellidos || '';
-      document.getElementById('paciente-nacimiento').value = p.fecha_nacimiento ? p.fecha_nacimiento.substring(0, 10) : '';
+      document.getElementById('paciente-nacimiento').value = p.fecha_nacimiento ? String(p.fecha_nacimiento).substring(0, 10) : '';
       document.getElementById('paciente-sexo').value = p.sexo || 'M';
-      document.getElementById('paciente-sede').value = p.id_sede_registro || '1';
+      document.getElementById('paciente-sede').value = String(p.id_sede_registro || '1');
 
-      document.getElementById('paciente-dni').value = p.dni || '';
-      document.getElementById('paciente-dni').disabled = true; // DNI actúa como identificador sensible único
-      document.getElementById('paciente-telefono').value = p.telefono || '';
-      document.getElementById('paciente-correo').value = p.correo || '';
-      document.getElementById('paciente-sangre').value = p.grupo_sanguineo || '';
-      document.getElementById('paciente-direccion').value = p.direccion || '';
-      document.getElementById('paciente-alergias').value = p.alergias || '';
+      if (esPublica()) {
+        document.getElementById('modal-paciente-title').textContent = `Editar Paciente #${p.id_paciente} (Filiación Básica)`;
+        mostrarBloqueSensible(false);
+      } else {
+        document.getElementById('modal-paciente-title').textContent = `Editar Paciente #${p.id_paciente} (Ficha Completa)`;
+        mostrarBloqueSensible(true);
+        document.getElementById('paciente-dni').value = p.dni || '';
+        document.getElementById('paciente-dni').disabled = true; // el DNI es el identificador único: no se edita
+        document.getElementById('paciente-telefono').value = p.telefono || '';
+        document.getElementById('paciente-correo').value = p.correo || '';
+        document.getElementById('paciente-sangre').value = p.grupo_sanguineo || '';
+        document.getElementById('paciente-direccion').value = p.direccion || '';
+        document.getElementById('paciente-alergias').value = p.alergias || '';
+      }
 
+      irAPaso(1);
       UI.openModal('modal-paciente');
     } catch (err) {
-      UI.showToast('Error', 'No se pudo cargar el paciente para edición.', 'error');
+      UI.showToast('Error', err.message || 'No se pudo cargar el paciente para edición.', 'error');
     }
   }
 
@@ -118,107 +240,136 @@ const PacientesModule = (() => {
     e.preventDefault();
     const id = document.getElementById('paciente-id').value;
     const esEdicion = Boolean(id);
+    const btnSubmit = document.getElementById('btn-submit-paciente');
+    if (btnSubmit.disabled) return;
 
+    const valor = (campo) => document.getElementById(campo).value;
     const payload = {
-      nombres: document.getElementById('paciente-nombres').value,
-      apellidos: document.getElementById('paciente-apellidos').value,
-      fecha_nacimiento: document.getElementById('paciente-nacimiento').value,
-      sexo: document.getElementById('paciente-sexo').value,
-      id_sede_registro: Number(document.getElementById('paciente-sede').value),
-      telefono: document.getElementById('paciente-telefono').value,
-      correo: document.getElementById('paciente-correo').value,
-      grupo_sanguineo: document.getElementById('paciente-sangre').value,
-      direccion: document.getElementById('paciente-direccion').value,
-      alergias: document.getElementById('paciente-alergias').value
+      nombres: valor('paciente-nombres'),
+      apellidos: valor('paciente-apellidos'),
+      fecha_nacimiento: valor('paciente-nacimiento'),
+      sexo: valor('paciente-sexo'),
+      id_sede_registro: Number(valor('paciente-sede'))
     };
 
-    if (!esEdicion) {
-      payload.dni = document.getElementById('paciente-dni').value;
+    // El bloque confidencial solo se envía si está visible. Un campo opcional vacío ("")
+    // borra el dato guardado; el DNI solo se envía al crear.
+    if (!document.getElementById('fieldset-sensible').disabled) {
+      Object.assign(payload, {
+        telefono: valor('paciente-telefono'),
+        correo: valor('paciente-correo'),
+        grupo_sanguineo: valor('paciente-sangre'),
+        direccion: valor('paciente-direccion'),
+        alergias: valor('paciente-alergias')
+      });
+      if (!esEdicion) payload.dni = valor('paciente-dni');
     }
 
+    btnSubmit.disabled = true;
+    btnSubmit.textContent = 'Guardando datos...';
     try {
-      const btnSubmit = document.getElementById('btn-submit-paciente');
-      btnSubmit.disabled = true;
-      btnSubmit.textContent = 'Guardando en Neon...';
-
       if (esEdicion) {
         await API.put(`/pacientes/${id}`, payload);
-        UI.showToast('Éxito', `Paciente #${id} actualizado en paciente_publico y paciente_sensible.`, 'success');
+        UI.showToast('Expediente Actualizado', `Los datos del paciente #${id} se guardaron exitosamente.`, 'success');
       } else {
         const res = await API.post('/pacientes', payload);
-        UI.showToast('Transacción Exitosa', `Paciente creado con ID #${res.id_paciente} en ambos fragmentos de forma atómica.`, 'success');
+        UI.showToast('Paciente Registrado', `Paciente registrado con éxito con el Código #${res.id_paciente}.`, 'success');
       }
 
       UI.closeModal('modal-paciente');
       await cargarPacientes();
-      if (typeof DashboardModule !== 'undefined') DashboardModule.recargar();
+      App.recargarSiIniciada('dashboard');
+      App.recargarSiIniciada('distribucion');
     } catch (err) {
-      UI.showToast('Fallo Transaccional (Rollback)', err.message, 'error', 6000);
+      UI.showToast('No se pudo registrar al paciente', err.message, 'error', 6000);
     } finally {
-      const btnSubmit = document.getElementById('btn-submit-paciente');
       btnSubmit.disabled = false;
       btnSubmit.textContent = 'Guardar Paciente';
     }
   }
 
-  function confirmarEliminar(idPaciente, nombreCompleto) {
+  function confirmarEliminar(idPaciente) {
+    const p = pacientes.find((x) => x.id_paciente === Number(idPaciente));
+    const nombre = p ? `${p.nombres} ${p.apellidos}` : `ID #${idPaciente}`;
+
     UI.confirmModal(
-      'Eliminar Paciente y Cascada',
-      `¿Desea eliminar al paciente "${nombreCompleto}" (ID #${idPaciente})? Esto ejecutará un borrado en 'paciente_publico' y por clave foránea con ON DELETE CASCADE se eliminarán sus datos en 'paciente_sensible'.`,
+      'Eliminar Expediente del Paciente',
+      `¿Desea eliminar el registro del paciente "${nombre}" (Código #${idPaciente})? Se eliminarán de forma permanente sus datos de identificación y antecedentes médicos.`,
       async () => {
         try {
           await API.delete(`/pacientes/${idPaciente}`);
-          UI.showToast('Eliminación Correcta', `Paciente #${idPaciente} eliminado de ambos fragmentos.`, 'success');
+          UI.showToast('Paciente Eliminado', `El expediente del paciente #${idPaciente} fue eliminado con éxito.`, 'success');
           await cargarPacientes();
-          if (typeof DashboardModule !== 'undefined') DashboardModule.recargar();
+          App.recargarSiIniciada('dashboard');
+          App.recargarSiIniciada('distribucion');
         } catch (err) {
-          UI.showToast('Error al eliminar', err.message, 'error');
+          UI.showToast('No se pudo eliminar', err.message, 'error', 6000);
         }
       }
     );
   }
 
+  // ── Inicio ──
+
   function init() {
-    // 1. Buscador en tiempo real
-    const searchInput = document.getElementById('input-search-paciente');
-    if (searchInput) {
-      searchInput.addEventListener('input', (e) => renderizarTabla(e.target.value));
+    // 1. Buscador en tiempo real: el texto se conserva al recargar la tabla
+    const buscador = document.getElementById('input-search-paciente');
+    if (buscador) {
+      buscador.addEventListener('input', (e) => {
+        filtro = e.target.value;
+        renderizarTabla();
+      });
     }
 
-    // 2. Alternador de Vista (JOIN vs Público)
+    // 2. Alternador de modo (JOIN vs público)
     const btnJoin = document.getElementById('toggle-paciente-join');
     const btnPublic = document.getElementById('toggle-paciente-public');
+    if (btnJoin) btnJoin.addEventListener('click', () => cambiarVista('completa'));
+    if (btnPublic) btnPublic.addEventListener('click', () => cambiarVista('publica'));
+    actualizarControles();
 
-    if (btnJoin && btnPublic) {
-      btnJoin.addEventListener('click', () => {
-        modoSoloPublico = false;
-        btnJoin.classList.add('active');
-        btnPublic.classList.remove('active');
-        cargarPacientes();
-      });
+    // 3. Acciones de cada fila: un único listener (sin onclick en las filas)
+    UI.delegar(document.getElementById('pacientes-table-body'), 'click', '[data-accion]', (e, boton) => {
+      const id = Number(boton.dataset.id);
+      if (boton.dataset.accion === 'editar') abrirEditar(id);
+      else if (boton.dataset.accion === 'eliminar') confirmarEliminar(id);
+    });
 
-      btnPublic.addEventListener('click', () => {
-        modoSoloPublico = true;
-        btnPublic.classList.add('active');
-        btnJoin.classList.remove('active');
-        cargarPacientes();
-      });
-    }
-
-    // 3. Botón Nuevo Paciente y Formulario
+    // 4. Botón Nuevo Paciente y Formulario
     const btnNuevo = document.getElementById('btn-nuevo-paciente');
     if (btnNuevo) btnNuevo.addEventListener('click', abrirCrear);
 
     const form = document.getElementById('form-paciente');
     if (form) form.addEventListener('submit', guardarPaciente);
 
+    // 5. Navegación del stepper
+    const btnNext = document.getElementById('btn-paciente-next');
+    if (btnNext) {
+      btnNext.addEventListener('click', () => {
+        if (validarPaso1()) irAPaso(2);
+      });
+    }
+
+    const btnPrev = document.getElementById('btn-paciente-prev');
+    if (btnPrev) {
+      btnPrev.addEventListener('click', () => irAPaso(1));
+    }
+
+    const ind1 = document.getElementById('step-ind-paciente-1');
+    if (ind1) ind1.addEventListener('click', () => irAPaso(1));
+
+    const ind2 = document.getElementById('step-ind-paciente-2');
+    if (ind2) {
+      ind2.addEventListener('click', () => {
+        if (validarPaso1()) irAPaso(2);
+      });
+    }
+
     cargarPacientes();
   }
 
   return {
     init,
-    recargar: cargarPacientes,
-    abrirEditar,
-    confirmarEliminar
+    recargar: cargarPacientes
   };
 })();

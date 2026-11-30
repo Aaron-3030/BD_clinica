@@ -68,7 +68,7 @@ async function runEndToEndTests() {
     // 1. REGISTRAR PACIENTE (Transacción distribuida vertical: público + sensible)
     console.log(`\n--- 1. Transacción Vertical: Registro de Paciente (DNI: ${dniUnico}) ---`);
     const resCrearP = await request(server, '/api/pacientes', 'POST', {
-      nombres: 'Test E2E',
+      nombres: 'Test Backend',
       apellidos: 'Prueba Backend',
       fecha_nacimiento: '1990-01-01',
       sexo: 'M',
@@ -85,11 +85,11 @@ async function runEndToEndTests() {
 
     // 2. OBTENER PACIENTE RECONSTRUIDO (JOIN vertical de verificación)
     console.log(`\n--- 2. Reconstrucción Vertical: Lectura de Paciente ---`);
-    const resLeerP = await request(server, `/api/pacientes/${nuevoPacienteId}`);
+    const resLeerP = await request(server, `/api/pacientes/${nuevoPacienteId}?vista=completa`);
     assert(
       resLeerP.status === 200 &&
       resLeerP.body.dni === dniUnico &&
-      resLeerP.body.nombres === 'Test E2E' &&
+      resLeerP.body.nombres === 'Test Backend' &&
       resLeerP.body.grupo_sanguineo === 'O+',
       'Paciente reconstruido íntegramente combinando paciente_publico y paciente_sensible'
     );
@@ -97,7 +97,7 @@ async function runEndToEndTests() {
     // 3. ACTUALIZAR PACIENTE (Actualización en ambos fragmentos)
     console.log(`\n--- 3. Actualización Vertical: Modificar Paciente ---`);
     const resActP = await request(server, `/api/pacientes/${nuevoPacienteId}`, 'PUT', {
-      nombres: 'Test E2E Actualizado',
+      nombres: 'Test Backend Actualizado',
       telefono: '911222333',
       alergias: 'Penicilina'
     });

@@ -5,19 +5,24 @@
 // =====================================================================
 
 const medicoService = require('../services/medico.service');
+const { validarSedeDeMedicos } = require('../middlewares/validators');
+const { asegurarCatalogo } = require('../middlewares/sedes-cache');
 
 /**
- * GET /api/medicos
- * Retorna la lista general de médicos.
+ * GET /api/medicos            -> todos los médicos
+ * GET /api/medicos?sede=ID    -> solo los médicos de esa sede
  */
 async function listarMedicos(req, res) {
-  const medicos = await medicoService.listarMedicos();
+  await asegurarCatalogo(); // catálogo de sedes para validar ?sede=
+  const idSede = validarSedeDeMedicos(req.query);
+  const medicos = idSede !== undefined
+    ? await medicoService.listarMedicosPorSede(idSede)
+    : await medicoService.listarMedicos();
   res.status(200).json(medicos);
 }
 
 /**
- * GET /api/medicos/sede/:sedeId (o /api/medicos/:sedeId)
- * Filtra los médicos asignados a una sede determinada.
+ * GET /api/medicos/sede/:sedeId
  */
 async function listarMedicosPorSede(req, res) {
   const idSede = req.params.sedeId;
@@ -27,7 +32,6 @@ async function listarMedicosPorSede(req, res) {
 
 /**
  * GET /api/medicos/detalle/:id
- * Obtiene un médico específico por ID.
  */
 async function obtenerMedicoPorId(req, res) {
   const idMedico = req.params.id;

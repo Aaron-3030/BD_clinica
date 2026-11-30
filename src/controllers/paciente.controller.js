@@ -1,34 +1,35 @@
 // =====================================================================
 // BD-CLINICA · Capa de Controladores (Controladores HTTP)
 // Archivo: src/controllers/paciente.controller.js
-// Propósito: Control de peticiones CRUD para pacientes en fragmentación vertical
+// Propósito: Manejo de peticiones HTTP para el recurso 'paciente' (fragmentos verticales)
 // =====================================================================
 
 const pacienteService = require('../services/paciente.service');
-const { validarPacientePayload } = require('../middlewares/validators');
+const { validarPacientePayload, validarVistaPacientes } = require('../middlewares/validators');
 
 /**
- * GET /api/pacientes
- * Parámetro opcional de query: ?solo=publico
+ * GET /api/pacientes?vista=publica|completa
+ *   publica  -> solo el fragmento paciente_publico (sin datos sensibles)
+ *   completa -> reconstrucción vertical (JOIN de ambos fragmentos)
+ * Siguen funcionando los alias antiguos ?solo=publico y ?tipo=publico.
  */
 async function listarPacientes(req, res) {
-  const soloPublico = req.query.solo === 'publico' || req.query.tipo === 'publico';
+  const { soloPublico } = validarVistaPacientes(req.query);
   const pacientes = await pacienteService.listarPacientes(soloPublico);
   res.status(200).json(pacientes);
 }
 
 /**
- * GET /api/pacientes/:id
+ * GET /api/pacientes/:id?vista=publica|completa
  */
 async function obtenerPacientePorId(req, res) {
-  const id = req.params.id;
-  const paciente = await pacienteService.obtenerPacientePorId(id);
+  const { soloPublico } = validarVistaPacientes(req.query);
+  const paciente = await pacienteService.obtenerPacientePorId(req.params.id, { soloPublico });
   res.status(200).json(paciente);
 }
 
 /**
  * POST /api/pacientes
- * Registra al paciente de forma atómica en paciente_publico y paciente_sensible.
  */
 async function crearPaciente(req, res) {
   const payloadSanitizado = validarPacientePayload(req.body, false);

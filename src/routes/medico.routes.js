@@ -10,8 +10,8 @@ const { validarParamId } = require('../middlewares/validators');
 
 const router = Router();
 
-router.get('/', wrapAsync(medicoController.listarMedicos));
-router.get('/:sedeId', validarParamId('sedeId', 'ID de sede'), wrapAsync(medicoController.listarMedicosPorSede));
+// GET /api/medicos/:sedeId (ambigua: parecía pedir "el médico :id") se retiró; se usa ?sede=ID
+router.get('/', wrapAsync(medicoController.listarMedicos)); // admite ?sede=ID
 router.get('/sede/:sedeId', validarParamId('sedeId', 'ID de sede'), wrapAsync(medicoController.listarMedicosPorSede));
 router.get('/detalle/:id', validarParamId('id', 'ID de médico'), wrapAsync(medicoController.obtenerMedicoPorId));
 
